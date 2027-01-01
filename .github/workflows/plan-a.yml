@@ -41,16 +41,15 @@ jobs:
             --report "$artDir\build-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Collect driver packages
+      - name: Collect driver outputs
         shell: pwsh
         run: |
           $out = "$env:RUNNER_TEMP\uke-driver-pkgs"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $pkgs = Get-ChildItem -Path "drivers" -Recurse -Directory -Filter "pkg" |
-            Where-Object { $_.Parent.Name -eq "out" }
-          foreach ($p in $pkgs) {
-            $name = ($p.FullName.Substring((Get-Location).Path.Length + 1)) -replace '[\\/]', '__'
-            Copy-Item -Recurse -Force $p.FullName (Join-Path $out $name)
+          $dirs = Get-ChildItem -Path "drivers" -Recurse -Directory -Filter "out" |
+            Where-Object { $_.Parent.Name -like "uke-*" }
+          foreach ($d in $dirs) {
+            Copy-Item -Recurse -Force $d.FullName (Join-Path $out $d.Parent.Name)
           }
           Get-ChildItem $out | Format-Table Name
           Compress-Archive -Path (Join-Path $out '*') -DestinationPath "$env:RUNNER_TEMP\uke-driver-pkgs.zip" -Force
