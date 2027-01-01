@@ -1,0 +1,71 @@
+name: "UKE Build Driver Packages (Plan A)"
+
+# 用法：把本文件放到你 fork 的仓库 .github/workflows/ 下，推送后手动触发（Actions -> Run workflow）。
+# 与上游 ci-baseline.yml 的区别：不清理 out/，并把每个驱动的 out/pkg（inf/sys/cat）打包上传。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-packages:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache pinned WDK 10.0.26100.6584
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/uke-wdk-26100-6584
+          key: uke-wdk-10.0.26100.6584-v1
+
+      - name: Build all drivers, host tests, InfVerif, UFS gate (keep out/)
+        shell: pwsh
+        run: |
+          $wdkDir = "$env:RUNNER_TEMP\uke-wdk-26100-6584"
+          $artDir = "$env:RUNNER_TEMP\uke-ci-artifacts"
+          New-Item -ItemType Directory -Force -Path $artDir | Out-Null
+          python tools/uke_build.py `
+            --fetch-wdk "$wdkDir" `
+            --build-all `
+            --check-ufs-imports `
+            --check-inf `
+            --verify-thp-offline `
+            --report "$artDir\build-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect driver packages
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\uke-driver-pkgs"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $pkgs = Get-ChildItem -Path "drivers" -Recurse -Directory -Filter "pkg" |
+            Where-Object { $_.Parent.Name -eq "out" }
+          foreach ($p in $pkgs) {
+            $name = ($p.FullName.Substring((Get-Location).Path.Length + 1)) -replace '[\\/]', '__'
+            Copy-Item -Recurse -Force $p.FullName (Join-Path $out $name)
+          }
+          Get-ChildItem $out | Format-Table Name
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath "$env:RUNNER_TEMP\uke-driver-pkgs.zip" -Force
+
+      - name: Upload driver packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-driver-pkgs
+          path: |
+            ${{ runner.temp }}/uke-driver-pkgs.zip
+            ${{ runner.temp }}/uke-ci-artifacts/build-report.json
+          retention-days: 14
+
+      - name: Build GPU KMD (optional, separate repo)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Write-Host "GPU KMD lives in MuxYang/uke-woa-adreno732; build separately with scripts/build_kmd_arm64.ps1"
